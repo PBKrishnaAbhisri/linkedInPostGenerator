@@ -1,0 +1,161 @@
+## LinkedIn Post Generator — Complete Project Summary
+
+---
+
+## Project Goal
+Build a tool where a LinkedIn influencer selects **Topic + Length + Language**, clicks Generate, and gets a **new post written in their own style** using their past posts as examples.
+
+---
+
+## File Structure
+```
+LinkedIn_post_generator/
+│
+├── data/
+│   ├── raw_posts.json          # Input: 11 manually created posts (text + engagement)
+│   └── processed_posts.json    # Output: enriched posts (text + engagement + tags + language + line_count + length)
+│
+├── preprocess_data.py          # Stage 1: enriches raw posts using LLM
+├── few_shot.py                 # Stage 2 helper: filters posts for few-shot examples
+├── llm_helper.py               # LLM setup (Groq + LLaMA 3.3)
+├── main.py                     # Streamlit UI (not built yet)
+├── .env                        # GROQ_API_KEY stored here
+└── requirements.txt
+```
+
+---
+
+## Stage 1 — Preprocessing (`preprocess_data.py`)
+**Run once. Offline. Prepares your data.**
+
+```
+raw_posts.json
+      ↓
+READ each post (text + engagement only)
+      ↓
+LLM Call 1 — extract_metadata() for EACH post
+      → sends post text to LLaMA
+      → LLM returns: { line_count, language, tags }
+      ↓
+MERGE original post + metadata using | operator
+      → { text, engagement, line_count, language, tags }
+      ↓
+LLM Call 2 — get_unified_tags() called ONCE for ALL posts
+      → collects all raw tags from all posts into a set
+      → sends them to LLaMA: "unify and merge these tags"
+      → LLM returns mapping: { "Jobseekers": "Job Search", "Job Scam": "Scams" ... }
+      ↓
+REPLACE each post's raw tags with unified clean tags
+      ↓
+WRITE to processed_posts.json
+```
+
+**Output — each post now looks like:**
+```json
+{
+  "text": "Rejected again...",
+  "engagement": 4821,
+  "line_count": 3,
+  "language": "English",
+  "tags": ["Job Search"]
+}
+```
+
+---
+
+## Stage 2 — Post Generation (runtime, when user clicks Generate)
+
+### Step 1 — `llm_helper.py`
+```python
+llm = ChatGroq(groq_api_key=..., model_name="llama-3.3-70b-versatile")
+```
+Just sets up the LLM once. Every other file imports `llm` from here.
+
+---
+
+### Step 2 — `few_shot.py` — FewShotPosts class
+**Loads processed posts and filters examples based on user selection.**
+
+```
+processed_posts.json
+      ↓
+pd.json_normalize() → converts to pandas DataFrame
+      ↓
+adds 'length' column (Short/Medium/Long) from line_count
+      ↓
+get_tags() → returns all unique tags for Streamlit dropdown
+      ↓
+get_filtered_posts(length, language, tag)
+      → filters DataFrame by all 3 conditions
+      → returns matching posts as list of dicts
+```
+
+**Example — user selects Job Search + English + Medium:**
+```python
+fs.get_filtered_posts("Medium", "English", "Job Search")
+# Returns posts that match ALL three conditions
+# These become the few-shot examples for the LLM prompt
+```
+
+---
+
+### Step 3 — `main.py` — Streamlit UI (next to build)
+```
+User opens the app in browser
+      ↓
+Dropdowns show: Topic | Length | Language
+(topics come from fs.get_tags())
+      ↓
+User selects: "Job Search" | "Medium" | "English"
+      ↓
+Clicks GENERATE button
+      ↓
+few_shot.get_filtered_posts() → fetches 2-3 matching example posts
+      ↓
+Prompt is built:
+  "Write a LinkedIn post on Job Search, Medium length, English.
+   Here are examples of how this influencer writes:
+   Example 1: [matching post 1]
+   Example 2: [matching post 2]
+   Now write a new post."
+      ↓
+llm.invoke(prompt) → LLaMA generates new post
+      ↓
+Post displayed on screen
+```
+
+---
+
+## Complete End-to-End Flow
+
+```
+raw_posts.json
+      ↓  [preprocess_data.py — run once]
+processed_posts.json
+      ↓  [few_shot.py — loads at app startup]
+DataFrame with tags/length/language
+      ↓  [main.py — user interaction]
+User selects Topic + Length + Language
+      ↓  [few_shot.py — runtime filtering]
+2-3 example posts matching selection
+      ↓  [main.py — prompt engineering]
+Few-shot prompt built with examples
+      ↓  [llm_helper.py — LLM call]
+LLaMA 3.3 generates new post
+      ↓
+Displayed to user in Streamlit UI
+```
+
+---
+
+## Two LLM Calls Summary
+
+| When | Where | Purpose |
+|------|-------|---------|
+| Once, offline | `preprocess_data.py` | Extract tags/language/line_count from each post |
+| Once, offline | `preprocess_data.py` | Unify inconsistent tags into clean format |
+| Every time user clicks Generate | `main.py` | Generate new post using few-shot examples |
+
+---
+
+The preprocessing is the **foundation** — done once. Everything after that is **runtime** — happens every time the user generates a post. Next step is building `main.py` with Streamlit.
